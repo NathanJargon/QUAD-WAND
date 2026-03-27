@@ -3,6 +3,7 @@ import './App.css'
 
 const wikiCache = new Map()
 const CACHE_TTL_MS = 5 * 60 * 1000
+const WIKI_BASE_URL = import.meta.env.DEV ? '/wiki' : 'https://en.wikipedia.org'
 
 // Fetch live Wikipedia docs for user-entered search terms.
 async function fetchWikipediaDocuments(searchTerms, onProgress) {
@@ -30,7 +31,7 @@ async function fetchWikipediaDocuments(searchTerms, onProgress) {
   }
 
   const tryFetchJson = async (path) => {
-    const url = `/wiki${path}`
+    const url = `${WIKI_BASE_URL}${path}`
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
