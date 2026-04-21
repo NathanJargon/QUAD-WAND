@@ -1,244 +1,49 @@
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useState } from 'react'
 import './App.css'
 
+const WIKI_BASE_URL = import.meta.env.DEV ? '/wiki' : 'https://en.wikipedia.org'
 const wikiCache = new Map()
 const CACHE_TTL_MS = 5 * 60 * 1000
-const WIKI_BASE_URL = import.meta.env.DEV ? '/wiki' : 'https://en.wikipedia.org'
 
-// Fetch live Wikipedia docs for user-entered search terms.
-async function fetchWikipediaDocuments(searchTerms, onProgress) {
-  const docs = []
-  const queries = [...new Set((searchTerms ?? []).map((x) => x.trim()).filter(Boolean))]
-  let failedSearchRequests = 0
-  let failedPageRequests = 0
-  let rateLimitedRequests = 0
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-
-  const cacheKey = queries.join('||').toLowerCase()
-  const cached = wikiCache.get(cacheKey)
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    if (onProgress) onProgress(100)
-    return {
-      docs: cached.docs,
-      meta: {
-        attemptedTerms: queries,
-        failedSearchRequests: 0,
-        failedPageRequests: 0,
-        rateLimitedRequests: 0,
-        fromCache: true,
-      },
-    }
-  }
-
-  const tryFetchJson = async (path) => {
-    const url = `${WIKI_BASE_URL}${path}`
-
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      try {
-        const res = await fetch(url)
-
-        if (res.status === 429) {
-          rateLimitedRequests += 1
-          const retryAfter = Number(res.headers.get('retry-after') ?? 0)
-          const backoffMs = retryAfter > 0 ? retryAfter * 1000 : 800 * (attempt + 1)
-          await sleep(backoffMs)
-          continue
-        }
-
-        if (!res.ok) {
-          return null
-        }
-
-        return await res.json()
-      } catch {
-        await sleep(250 * (attempt + 1))
-      }
-    }
-
-    return null
-  }
-
-  if (!queries.length) {
-    if (onProgress) onProgress(100)
-    return {
-      docs: [],
-      meta: {
-        attemptedTerms: [],
-        failedSearchRequests: 0,
-        failedPageRequests: 0,
-        rateLimitedRequests: 0,
-        fromCache: false,
-      },
-    }
-  }
-
-  const maxResultsPerQuery = 12
-  const maxDocs = 60
-  const totalBatches = queries.length
-  const stripHtml = (html) => (html ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
-  let completedBatches = 0
-  const visited = new Set()
-
-  for (let i = 0; i < queries.length; i += 1) {
-    const query = queries[i]
-
-    if (docs.length >= maxDocs) break
-
-    completedBatches += 1
-    if (onProgress) {
-      const progress = Math.round((completedBatches / totalBatches) * 70)
-      onProgress(Math.max(1, progress))
-    }
-
-    try {
-      const searchData = await tryFetchJson(
-        `/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${maxResultsPerQuery}&prop=extracts&explaintext=true&exintro=true&exchars=1800&format=json&origin=*`
-      )
-      if (!searchData) {
-        failedSearchRequests += 1
-        continue
-      }
-
-      const pages = Object.values(searchData.query?.pages ?? {})
-
-      if (!pages.length) {
-        const openData = await tryFetchJson(
-          `/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=10&namespace=0&format=json&origin=*`
-        )
-        const openTitles = Array.isArray(openData?.[1]) ? openData[1] : []
-        for (const title of openTitles) {
-          if (docs.length >= maxDocs) break
-          if (visited.has(title)) continue
-          visited.add(title)
-          docs.push({
-            id: docs.length + 1,
-            title,
-            text: title,
-            url: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
-          })
-        }
-        continue
-      }
-
-      for (const page of pages) {
-        if (docs.length >= maxDocs) break
-        const title = page?.title
-        if (!title || visited.has(title)) continue
-        visited.add(title)
-
-        const bodyText = stripHtml(page?.extract)
-        if (!bodyText) continue
-
-        docs.push({
-          id: docs.length + 1,
-          title,
-          text: bodyText.substring(0, 2000),
-          url: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
-        })
-      }
-    } catch (e) {
-      failedSearchRequests += 1
-    }
-  }
-
-  if (onProgress) onProgress(100)
-  wikiCache.set(cacheKey, {
-    timestamp: Date.now(),
-    docs,
-  })
-
-  return {
-    docs,
-    meta: {
-      attemptedTerms: queries,
-      failedSearchRequests,
-      failedPageRequests,
-      rateLimitedRequests,
-      fromCache: false,
-    },
-  }
-}
-
-function getDefaultDocuments() {
-  return [
-    {
-      id: 1,
-      title: 'React rendering patterns for large dashboards',
-      text: 'React memoization rendering performance dashboard optimization hooks components.',
-      url: '#'
-    },
-    {
-      id: 2,
-      title: 'Server-side batching and latency engineering',
-      text: 'Throughput latency engineering queues batching systems memory bandwidth optimization.',
-      url: '#'
-    },
-    {
-      id: 3,
-      title: 'BM25 fundamentals and ranking interpretation',
-      text: 'BM25 ranking inverse document frequency term frequency normalization retrieval model.',
-      url: '#'
-    },
-    {
-      id: 4,
-      title: 'Dynamic pruning with WAND and Block-Max WAND',
-      text: 'WAND block max WAND pruning threshold retrieval skipping top k candidate evaluation.',
-      url: '#'
-    },
-    {
-      id: 5,
-      title: 'Quantized scoring pipelines for sparse retrieval',
-      text: 'Quantization integer impacts sparse retrieval scoring acceleration low bit representations.',
-      url: '#'
-    },
-    {
-      id: 6,
-      title: 'Search evaluation metrics for thesis experiments',
-      text: 'NDCG recall MRR ablation baseline experiments thesis methodology evaluation quality.',
-      url: '#'
-    },
-    {
-      id: 7,
-      title: 'Memory efficient index metadata design',
-      text: 'Index metadata compression memory footprint posting lists block metadata storage design.',
-      url: '#'
-    },
-    {
-      id: 8,
-      title: 'Hybrid search and practical relevance tradeoffs',
-      text: 'Hybrid search sparse dense retrieval relevance quality latency tradeoff production systems.',
-      url: '#'
-    },
-  ]
-}
+const STOP_WORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'has', 'he', 'in', 'is', 'it',
+  'its', 'of', 'on', 'that', 'the', 'to', 'was', 'were', 'will', 'with', 'this', 'these', 'those',
+  'or', 'if', 'into', 'about', 'than', 'then', 'them', 'they', 'their', 'there', 'have', 'had',
+  'we', 'our', 'you', 'your', 'i', 'my', 'me', 'not', 'no', 'yes', 'can', 'could', 'should',
+])
 
 function tokenize(text) {
-  return text.toLowerCase().match(/[a-z0-9]+/g) ?? []
+  return (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((t) => t.length > 1)
 }
 
-function buildIndex(docs) {
+function formatScore(value, places = 4) {
+  return Number(value.toFixed(places))
+}
+
+function buildIndex(documents) {
   const postings = new Map()
   const docStats = new Map()
+  const idf = new Map()
   let totalLength = 0
-  let totalUnique = 0
 
-  for (const doc of docs) {
+  for (const doc of documents) {
     const tokens = tokenize(`${doc.title} ${doc.text}`)
     const tf = new Map()
+
     for (const token of tokens) {
       tf.set(token, (tf.get(token) ?? 0) + 1)
     }
 
     const length = tokens.length
-    const uniqueLength = tf.size
     totalLength += length
-    totalUnique += uniqueLength
 
     docStats.set(doc.id, {
-      length,
-      uniqueLength,
+      id: doc.id,
       tf,
-      doc,
+      length,
+      title: doc.title,
+      text: doc.text,
+      url: doc.url,
     })
 
     for (const [term, freq] of tf) {
@@ -248,461 +53,371 @@ function buildIndex(docs) {
     }
   }
 
-  const N = docs.length
+  const N = documents.length || 1
   const avgLength = totalLength / N
-  const avgUniqueLength = totalUnique / N
-  const idf = new Map()
 
   for (const [term, list] of postings) {
     const df = list.length
-    const value = Math.log(1 + (N - df + 0.5) / (df + 0.5))
-    idf.set(term, value)
+    idf.set(term, Math.log(1 + (N - df + 0.5) / (df + 0.5)))
   }
 
-  return { postings, docStats, idf, avgLength, avgUniqueLength }
+  return { postings, docStats, idf, avgLength, totalDocs: documents.length }
 }
 
-function bm25Score(tf, idf, dl, avgdl, k1 = 1.2, b = 0.75) {
-  const denom = tf + k1 * (1 - b + b * (dl / avgdl))
+function bm25TermScore(tf, idf, dl, avgdl, k1 = 1.2, b = 0.75) {
+  const denom = tf + k1 * (1 - b + b * (dl / (avgdl || 1)))
   return idf * ((tf * (k1 + 1)) / denom)
 }
 
-function improvedImpact(tf, idf, uniqueLen, avgUnique, alpha = 0.65) {
-  const densityNorm = 1 + alpha * Math.log(1 + uniqueLen / avgUnique)
-  return (idf * tf) / densityNorm
+function cosineSimilaritySparse(queryVector, docVector) {
+  let dot = 0
+  let queryNormSq = 0
+  let docNormSq = 0
+
+  for (const [term, qWeight] of queryVector) {
+    queryNormSq += qWeight * qWeight
+    const dWeight = docVector.get(term) ?? 0
+    dot += qWeight * dWeight
+  }
+
+  for (const weight of docVector.values()) {
+    docNormSq += weight * weight
+  }
+
+  const denom = Math.sqrt(queryNormSq) * Math.sqrt(docNormSq)
+  if (denom === 0) return 0
+  return dot / denom
 }
 
-function toFixed2(value) {
-  return Number(value.toFixed(2))
+function normalizeScores(results, key) {
+  if (!results.length) return
+  const max = Math.max(...results.map((r) => r[key]))
+  const min = Math.min(...results.map((r) => r[key]))
+
+  for (const row of results) {
+    if (max === min) {
+      row[`${key}Norm`] = 1
+    } else {
+      row[`${key}Norm`] = (row[key] - min) / (max - min)
+    }
+  }
 }
 
-function toFixed4(value) {
-  return Number(value.toFixed(4))
+async function fetchArticleDocuments(query, onProgress) {
+  const clean = query.trim().toLowerCase()
+  const cached = wikiCache.get(clean)
+  if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+    onProgress(100)
+    return { docs: cached.docs, fromCache: true }
+  }
+
+  const searchLimit = 25
+  const pageLimit = 30
+  const docs = []
+  const seenTitles = new Set()
+
+  const searchUrl = `${WIKI_BASE_URL}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=${searchLimit}&format=json&origin=*`
+  const searchRes = await fetch(searchUrl)
+  if (!searchRes.ok) {
+    throw new Error(`Article search failed (${searchRes.status})`)
+  }
+
+  onProgress(25)
+  const searchData = await searchRes.json()
+  const titles = (searchData?.query?.search ?? [])
+    .map((item) => item?.title)
+    .filter(Boolean)
+    .slice(0, pageLimit)
+
+  if (!titles.length) {
+    onProgress(100)
+    return { docs: [], fromCache: false }
+  }
+
+  for (let i = 0; i < titles.length; i += 1) {
+    const title = titles[i]
+    if (seenTitles.has(title)) continue
+    seenTitles.add(title)
+
+    const summaryUrl = `${WIKI_BASE_URL}/api/rest_v1/page/summary/${encodeURIComponent(title)}`
+
+    try {
+      const summaryRes = await fetch(summaryUrl)
+      if (!summaryRes.ok) continue
+      const summary = await summaryRes.json()
+      const text = summary?.extract?.trim()
+      if (!text) continue
+
+      docs.push({
+        id: docs.length + 1,
+        title: summary.title,
+        text,
+        url: summary?.content_urls?.desktop?.page ?? '#',
+      })
+    } catch {
+      // Keep partial results when some article summary calls fail.
+    }
+
+    const progress = 25 + Math.round(((i + 1) / titles.length) * 75)
+    onProgress(Math.min(progress, 100))
+  }
+
+  wikiCache.set(clean, { ts: Date.now(), docs })
+  return { docs, fromCache: false }
 }
 
-function toFixed6(value) {
-  return Number(value.toFixed(6))
+function buildTfIdfVector(tfMap, idfMap) {
+  const vector = new Map()
+  for (const [term, tf] of tfMap) {
+    const idf = idfMap.get(term) ?? 0
+    vector.set(term, tf * idf)
+  }
+  return vector
+}
+
+function runRetrievalPipeline(query, docs, topK, expansionTerms) {
+  const index = buildIndex(docs)
+  const queryTokens = tokenize(query).filter((t) => !STOP_WORDS.has(t))
+
+  if (!queryTokens.length || !index.totalDocs) {
+    return {
+      queryTokens,
+      expandedTerms: [],
+      rows: [],
+      index,
+    }
+  }
+
+  const queryTf = new Map()
+  for (const t of queryTokens) {
+    queryTf.set(t, (queryTf.get(t) ?? 0) + 1)
+  }
+
+  const bm25Initial = []
+  for (const stats of index.docStats.values()) {
+    let score = 0
+    for (const [term, qtf] of queryTf) {
+      const tf = stats.tf.get(term)
+      if (!tf) continue
+      const idf = index.idf.get(term) ?? 0
+      score += bm25TermScore(tf, idf, stats.length, index.avgLength) * qtf
+    }
+    bm25Initial.push({ docId: stats.id, score })
+  }
+
+  bm25Initial.sort((a, b) => b.score - a.score)
+  const feedbackDocs = bm25Initial.slice(0, Math.min(5, bm25Initial.length))
+
+  const expansionCandidates = new Map()
+  for (const row of feedbackDocs) {
+    const doc = index.docStats.get(row.docId)
+    if (!doc) continue
+
+    for (const [term, tf] of doc.tf) {
+      if (queryTf.has(term) || STOP_WORDS.has(term)) continue
+      const idf = index.idf.get(term) ?? 0
+      const contribution = tf * idf
+      expansionCandidates.set(term, (expansionCandidates.get(term) ?? 0) + contribution)
+    }
+  }
+
+  const expandedTerms = [...expansionCandidates.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, expansionTerms)
+    .map(([term]) => term)
+
+  const weightedQueryTf = new Map(queryTf)
+  for (const term of expandedTerms) {
+    weightedQueryTf.set(term, (weightedQueryTf.get(term) ?? 0) + 0.55)
+  }
+
+  const queryVector = buildTfIdfVector(weightedQueryTf, index.idf)
+
+  const rows = []
+  for (const stats of index.docStats.values()) {
+    let bm25 = 0
+    for (const [term, qWeight] of weightedQueryTf) {
+      const tf = stats.tf.get(term)
+      if (!tf) continue
+      const idf = index.idf.get(term) ?? 0
+      bm25 += bm25TermScore(tf, idf, stats.length, index.avgLength) * qWeight
+    }
+
+    const docVector = buildTfIdfVector(stats.tf, index.idf)
+    const cosine = cosineSimilaritySparse(queryVector, docVector)
+
+    rows.push({
+      docId: stats.id,
+      title: stats.title,
+      url: stats.url,
+      snippet: stats.text,
+      bm25,
+      cosine,
+      hybrid: 0,
+    })
+  }
+
+  normalizeScores(rows, 'bm25')
+  normalizeScores(rows, 'cosine')
+
+  for (const row of rows) {
+    row.hybrid = 0.65 * (row.bm25Norm ?? 0) + 0.35 * (row.cosineNorm ?? 0)
+  }
+
+  rows.sort((a, b) => b.hybrid - a.hybrid)
+
+  return {
+    queryTokens,
+    expandedTerms,
+    rows: rows.slice(0, topK),
+    index,
+  }
 }
 
 function App() {
-  const [query, setQuery] = useState('retrieval optimization')
-  const [k, setK] = useState(5)
-  const [theme, setTheme] = useState('dark')
+  const [query, setQuery] = useState('bm25 query expansion cosine similarity')
+  const [topK, setTopK] = useState(8)
+  const [expansionTerms, setExpansionTerms] = useState(5)
   const [documents, setDocuments] = useState([])
-  const [fetchMeta, setFetchMeta] = useState({
-    attemptedTerms: [],
-    failedSearchRequests: 0,
-    failedPageRequests: 0,
-    rateLimitedRequests: 0,
-    fromCache: false,
-  })
-  const [retrieveProgress, setRetrieveProgress] = useState(0)
-  const [isRetrieving, setIsRetrieving] = useState(false)
-  const [showResults, setShowResults] = useState(false)
+  const [fromCache, setFromCache] = useState(false)
+  const [isLoading, setIsLoading] = useState(false)
+  const [progress, setProgress] = useState(0)
+  const [error, setError] = useState('')
+  const [hasRun, setHasRun] = useState(false)
 
-  useEffect(() => {
-    document.body.className = theme === 'dark' ? 'dark-mode' : 'light-mode'
-  }, [theme])
+  const result = useMemo(() => {
+    return runRetrievalPipeline(query, documents, topK, expansionTerms)
+  }, [query, documents, topK, expansionTerms])
 
-  // Reset results when query or k changes
-  useEffect(() => {
-    setShowResults(false)
-  }, [query, k])
+  const handleRun = async () => {
+    setHasRun(false)
+    setError('')
+    setIsLoading(true)
+    setProgress(5)
 
-  const handleRetrieve = async () => {
-    setShowResults(false) // Hide while retrieving
-    setIsRetrieving(true)
-    setRetrieveProgress(1)
-    
-    // Always fetch live docs from Wikipedia using the main query box text.
     try {
-      const liveQuery = query.trim()
-      if (liveQuery) {
-        const { docs, meta } = await fetchWikipediaDocuments([liveQuery], setRetrieveProgress)
-        setDocuments(docs)
-        setFetchMeta(meta)
-      } else {
+      const trimmed = query.trim()
+      if (!trimmed) {
         setDocuments([])
-        setFetchMeta({
-          attemptedTerms: [],
-          failedSearchRequests: 0,
-          failedPageRequests: 0,
-          rateLimitedRequests: 0,
-          fromCache: false,
-        })
+        setFromCache(false)
+        setProgress(100)
+        setHasRun(true)
+        return
       }
-    } catch (error) {
-      console.error('Error fetching live Wikipedia documents:', error)
+
+      const { docs, fromCache: cached } = await fetchArticleDocuments(trimmed, setProgress)
+      setDocuments(docs)
+      setFromCache(cached)
+      setProgress(100)
+      setHasRun(true)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load articles.')
       setDocuments([])
-      setFetchMeta((prev) => ({
-        ...prev,
-        failedSearchRequests: prev.failedSearchRequests + 1,
-      }))
+      setProgress(0)
+    } finally {
+      setIsLoading(false)
     }
-
-    setRetrieveProgress(100)
-
-    await new Promise(resolve => setTimeout(resolve, 250))
-    setIsRetrieving(false)
-    setRetrieveProgress(0)
-    setShowResults(true) // Show results after retrieval completes
   }
 
-  const index = useMemo(() => buildIndex(documents), [documents])
-
-  const precomputed = useMemo(() => {
-    const quantized = new Map()
-    const upperBounds = new Map()
-
-    for (const [term, list] of index.postings) {
-      let maxImpact = 0
-      const impacts = new Map()
-
-      for (const posting of list) {
-        const stats = index.docStats.get(posting.docId)
-        const raw = improvedImpact(
-          posting.tf,
-          index.idf.get(term) ?? 0,
-          stats.uniqueLength,
-          index.avgUniqueLength,
-        )
-        maxImpact = Math.max(maxImpact, raw)
-        impacts.set(posting.docId, raw)
-      }
-
-      const scale = maxImpact === 0 ? 1 : 255 / maxImpact
-      const qImpacts = new Map()
-      for (const [docId, raw] of impacts) {
-        qImpacts.set(docId, Math.round(raw * scale))
-      }
-
-      quantized.set(term, { impacts: qImpacts, scale })
-      upperBounds.set(term, 255)
-    }
-
-    return { quantized, upperBounds }
-  }, [index])
-
-  const searchResult = useMemo(() => {
-    const terms = tokenize(query)
-    if (!terms.length) {
-      return null
-    }
-
-    const candidateDocIds = new Set()
-    const termDocSet = new Map()
-
-    for (const term of terms) {
-      const list = index.postings.get(term) ?? []
-      const docsWithTerm = new Set()
-      for (const posting of list) {
-        candidateDocIds.add(posting.docId)
-        docsWithTerm.add(posting.docId)
-      }
-      termDocSet.set(term, docsWithTerm)
-    }
-
-    const candidateIds = [...candidateDocIds]
-
-    const runDefaultPipeline = () => {
-      const defaultScores = []
-      let defaultOps = 0
-
-      for (const docId of candidateIds) {
-        const stats = index.docStats.get(docId)
-        let score = 0
-        for (const term of terms) {
-          const tf = stats.tf.get(term)
-          if (!tf) continue
-          defaultOps += 1
-          score += bm25Score(
-            tf,
-            index.idf.get(term) ?? 0,
-            stats.length,
-            index.avgLength,
-          )
-        }
-        defaultScores.push({
-          docId,
-          score,
-          title: stats.doc.title,
-          url: stats.doc.url,
-        })
-      }
-
-      defaultScores.sort((a, b) => b.score - a.score)
-      return {
-        top: defaultScores.slice(0, k),
-        ops: defaultOps,
-      }
-    }
-
-    const runImprovedPipeline = () => {
-      let improvedOps = 0
-      let skipped = 0
-      const topK = []
-      let threshold = 0
-
-      for (const docId of candidateIds) {
-        let upper = 0
-        for (const term of terms) {
-          if (termDocSet.get(term)?.has(docId)) {
-            upper += precomputed.upperBounds.get(term) ?? 0
-          }
-        }
-
-        if (upper < threshold) {
-          skipped += 1
-          continue
-        }
-
-        let intScore = 0
-        for (const term of terms) {
-          const termData = precomputed.quantized.get(term)
-          if (!termData) continue
-          const value = termData.impacts.get(docId) ?? 0
-          if (value > 0) improvedOps += 1
-          intScore += value
-        }
-
-        const doc = index.docStats.get(docId).doc
-        topK.push({ docId, score: intScore, title: doc.title, url: doc.url })
-        topK.sort((a, b) => b.score - a.score)
-        if (topK.length > k) topK.pop()
-        threshold = topK.length === k ? topK[topK.length - 1].score : 0
-      }
-
-      return {
-        top: [...topK],
-        ops: improvedOps,
-        skipped,
-      }
-    }
-
-    const benchmarkAvgMs = (fn, iterations) => {
-      const start = performance.now()
-      for (let i = 0; i < iterations; i += 1) {
-        fn()
-      }
-      return (performance.now() - start) / iterations
-    }
-
-    const firstDefault = runDefaultPipeline()
-    const firstImproved = runImprovedPipeline()
-
-    const benchmarkIterations =
-      candidateIds.length <= 30 ? 60 : candidateIds.length <= 150 ? 30 : 12
-
-    const defaultTime = benchmarkAvgMs(runDefaultPipeline, benchmarkIterations)
-    const improvedTime = benchmarkAvgMs(runImprovedPipeline, benchmarkIterations)
-
-    const defaultTop = firstDefault.top
-    const improvedTop = firstImproved.top
-    const defaultOps = firstDefault.ops
-    const improvedOps = firstImproved.ops
-    const skipped = firstImproved.skipped
-    const overlapCount = improvedTop.filter((x) =>
-      defaultTop.some((d) => d.docId === x.docId),
-    ).length
-
-    const minReliableMs = 0.0001
-    const speedupText =
-      defaultTime > minReliableMs && improvedTime > minReliableMs
-        ? `${Math.min(toFixed2(defaultTime / improvedTime), 9999)}x`
-        : 'N/A'
-
-    return {
-      terms,
-      defaultTop,
-      improvedTop,
-      stats: {
-        fetchedDocs: index.docStats.size,
-        candidates: candidateIds.length,
-        defaultOps,
-        improvedOps,
-        skipped,
-        overlapAtK: `${overlapCount}/${k}`,
-        skippedRate: candidateIds.length
-          ? `${toFixed2((skipped / candidateIds.length) * 100)}%`
-          : '0%',
-        defaultTime: toFixed6(defaultTime),
-        improvedTime: toFixed6(improvedTime),
-        speedupText,
-      },
-    }
-  }, [query, k, index, precomputed])
-
   return (
-    <main className={`page theme-${theme}`}>
-      {isRetrieving && (
-        <div className="modal-overlay">
-          <div className="modal-content">
-            <h2>Retrieving...</h2>
-            <div className="progress-bar-container">
-              <div className="progress-bar" style={{ width: `${Math.min(100, retrieveProgress)}%` }}></div>
-            </div>
-            <p className="progress-text">{Math.min(100, Math.round(retrieveProgress))}%</p>
-            <p className="modal-hint">Fetching live data from Wikipedia may take a little longer.</p>
-          </div>
+    <main className="app-shell">
+      <section className="control-panel">
+        <div className="field-group wide">
+          <label htmlFor="query">Test Query</label>
+          <input
+            id="query"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Try: neural retrieval in sparse indexing"
+          />
         </div>
-      )}
-      <header className="hero">
-        <div className="hero-top">
-          <div>
-            <p className="badge">Sparse Retrieval Research Demo</p>
-            <h1>QUAD-WAND Prototype</h1>
-            <p className="subtitle">
-              A side-by-side simulation of default BM25-style retrieval versus an
-              improved internal pipeline using compact impacts and threshold pruning.
-            </p>
-          </div>
-          <div className="header-controls">
-            <button className="theme-toggle" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
-              {theme === 'dark' ? '☀️' : '🌙'}
-            </button>
-            <a href="https://github.com/NathanJargon/QUAD-WAND" className="github-link" target="_blank" rel="noopener noreferrer">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v 3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/>
-              </svg>
-              GitHub
-            </a>
-          </div>
+
+        <div className="field-group">
+          <label htmlFor="topk">Top K</label>
+          <input
+            id="topk"
+            type="number"
+            min={3}
+            max={20}
+            value={topK}
+            onChange={(e) => setTopK(Math.min(20, Math.max(3, Number(e.target.value) || 8)))}
+          />
         </div>
-      </header>
 
-      <section className="controls card">
-        <label htmlFor="query">Query</label>
-        <input
-          id="query"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Type a query..."
-        />
+        <div className="field-group">
+          <label htmlFor="expand">Expansion Terms</label>
+          <input
+            id="expand"
+            type="number"
+            min={1}
+            max={10}
+            value={expansionTerms}
+            onChange={(e) => setExpansionTerms(Math.min(10, Math.max(1, Number(e.target.value) || 5)))}
+          />
+        </div>
 
-        <label htmlFor="topk">Top-K</label>
-        <input
-          id="topk"
-          type="number"
-          min={3}
-          max={10}
-          value={k}
-          onChange={(e) => setK(Number(e.target.value) || 5)}
-        />
-
-        <button className="retrieve-btn" onClick={handleRetrieve} disabled={isRetrieving}>
-          {isRetrieving ? 'Retrieving...' : 'Retrieve'}
+        <button className="run-btn" onClick={handleRun} disabled={isLoading}>
+          {isLoading ? `Loading Articles ${Math.round(progress)}%` : 'Run Retrieval Test'}
         </button>
       </section>
 
-      {showResults && searchResult && (
+      {error ? <section className="error-box">{error}</section> : null}
+
+      {hasRun && (
         <>
-          <section className="stats">
-            <article className="stat card">
-              <h3>Live Docs Fetched</h3>
-              <p>{searchResult.stats.fetchedDocs}</p>
+          <section className="metrics-grid">
+            <article className="metric">
+              <h2>Documents Loaded</h2>
+              <p>{documents.length}</p>
             </article>
-            <article className="stat card">
-              <h3>Fetch Failures</h3>
-              <p>{fetchMeta.failedSearchRequests + fetchMeta.failedPageRequests}</p>
+            <article className="metric">
+              <h2>Original Terms</h2>
+              <p>{result.queryTokens.length}</p>
             </article>
-            <article className="stat card">
-              <h3>Rate-Limited</h3>
-              <p>{fetchMeta.rateLimitedRequests}</p>
+            <article className="metric">
+              <h2>Expansion Terms</h2>
+              <p>{result.expandedTerms.length}</p>
             </article>
-            <article className="stat card">
-              <h3>Total Candidates</h3>
-              <p>{searchResult.stats.candidates}</p>
-            </article>
-            <article className="stat card">
-              <h3>Default (BM25) Time</h3>
-              <p>{searchResult.stats.defaultTime} ms</p>
-            </article>
-            <article className="stat card">
-              <h3>Improved (QUAD-WAND) Time</h3>
-              <p>{searchResult.stats.improvedTime} ms</p>
-            </article>
-            <article className="stat card">
-              <h3>Speedup (Improved / Default)</h3>
-              <p>{searchResult.stats.speedupText}</p>
-            </article>
-            <article className="stat card">
-              <h3>Documents Pruned</h3>
-              <p>{searchResult.stats.skippedRate}</p>
+            <article className="metric">
+              <h2>Cache</h2>
+              <p>{fromCache ? 'Hit' : 'Miss'}</p>
             </article>
           </section>
 
-          {searchResult.stats.fetchedDocs === 0 && (
-            <section className="card empty-results">
-              <h2>No Live Documents Fetched</h2>
-              <p>
-                Wikipedia returned no usable documents for this retrieve. Terms tried: {fetchMeta.attemptedTerms.join(', ') || 'none'}.
-              </p>
-              <p>
-                Search failures: {fetchMeta.failedSearchRequests}, page failures: {fetchMeta.failedPageRequests}.
-              </p>
-            </section>
-          )}
+          <section className="expansion-card">
+            <h2>Expanded Query</h2>
+            <p>
+              <strong>Original:</strong> {result.queryTokens.join(' ') || 'none'}
+            </p>
+            <p>
+              <strong>Added:</strong> {result.expandedTerms.join(', ') || 'none'}
+            </p>
+          </section>
 
-          {searchResult.stats.fetchedDocs > 0 && searchResult.stats.candidates === 0 && (
-            <section className="card empty-results">
-              <h2>No Lexical Matches Found</h2>
-              <p>
-                Fetched {searchResult.stats.fetchedDocs} live Wikipedia documents, but none contain exact token matches
-                for this query. Try a broader term or fewer words.
-              </p>
-            </section>
-          )}
+          <section className="result-list">
+            <h2>Ranked Articles</h2>
+            {result.rows.length === 0 ? (
+              <p className="empty">No ranked documents. Try a broader query.</p>
+            ) : (
+              result.rows.map((row, idx) => (
+                <article className="result-row" key={row.docId}>
+                  <div className="result-header">
+                    <p className="rank">#{idx + 1}</p>
+                    <a href={row.url} target="_blank" rel="noreferrer">
+                      {row.title}
+                    </a>
+                  </div>
 
-          <section className="results-grid">
-            <article className="card">
-              <h2>Default BM25-Style Process</h2>
-              <div className="perf-metric">
-                <span className="metric-label">Score Operations:</span>
-                <span className="metric-value">{searchResult.stats.defaultOps}</span>
-                <span className="metric-separator">|</span>
-                <span className="metric-label">Overlap @ K:</span>
-                <span className="metric-value">{searchResult.stats.overlapAtK}</span>
-              </div>
-              <ol>
-                {searchResult.defaultTop.map((item) => (
-                  <li key={`default-${item.docId}`}>
-                    {item.url && item.url !== '#' ? (
-                      <a href={item.url} target="_blank" rel="noopener noreferrer" className="result-link">
-                        {item.title}
-                      </a>
-                    ) : (
-                      <span>{item.title}</span>
-                    )}
-                    <span className="score">score: {toFixed2(item.score)}</span>
-                  </li>
-                ))}
-              </ol>
-            </article>
+                  <p className="snippet">{row.snippet}</p>
 
-            <article className="card">
-              <h2>Improved QUAD-WAND Pipeline</h2>
-              <div className="perf-metric">
-                <span className="metric-label">Score Operations:</span>
-                <span className="metric-value">{searchResult.stats.improvedOps}</span>
-                <span className="metric-separator">|</span>
-                <span className="metric-label">Documents Pruned:</span>
-                <span className="metric-value">{searchResult.stats.skipped}</span>
-              </div>
-              <ol>
-                {searchResult.improvedTop.map((item) => (
-                  <li key={`improved-${item.docId}`}>
-                    {item.url && item.url !== '#' ? (
-                      <a href={item.url} target="_blank" rel="noopener noreferrer" className="result-link">
-                        {item.title}
-                      </a>
-                    ) : (
-                      <span>{item.title}</span>
-                    )}
-                    <span className="score">q-score: {item.score}</span>
-                  </li>
-                ))}
-              </ol>
-            </article>
+                  <div className="scores">
+                    <span>BM25 {formatScore(row.bm25)}</span>
+                    <span>Cosine {formatScore(row.cosine)}</span>
+                    <span>Hybrid {formatScore(row.hybrid)}</span>
+                  </div>
+                </article>
+              ))
+            )}
           </section>
         </>
       )}
