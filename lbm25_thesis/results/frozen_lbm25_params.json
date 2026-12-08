@@ -1,0 +1,7 @@
+{
+  "tau": 0.2,
+  "k": 3,
+  "lambda": 0.3,
+  "tuned_on": "scifact_train",
+  "train_ndcg@10": 0.6717515511926335
+}

@@ -1,0 +1,63 @@
+# LBM25 Thesis Prototype Configuration
+seed: 42
+
+paths:
+  data_dir: "data"
+  cache_dir: "cache"
+  results_dir: "results"
+
+preprocessing:
+  lowercase: true
+  remove_stopwords: true
+  alphanumeric_only: true
+  stem_index: false  # Spec: no stemming in the index
+
+bm25:
+  k1: 1.2
+  b: 0.75
+
+bm25l:
+  k1: 1.2
+  b: 0.75
+  delta: 0.5
+
+bm25_plus:
+  k1: 1.2
+  b: 0.75
+  delta: 1.0
+
+bm25f:
+  k1: 1.2
+  field_weights:
+    title: 2.0
+    text: 1.0
+  field_b:
+    title: 0.75
+    text: 0.75
+
+rm3:
+  fb_docs: 10
+  fb_terms: 10
+  orig_weight: 0.5
+
+dense:
+  model_name: "sentence-transformers/all-MiniLM-L6-v2"
+  batch_size: 64
+  hnsw_space: "cosine"
+  hnsw_m: 16
+  hnsw_ef_construction: 200
+  hnsw_ef_search: 100
+
+lbm25:
+  model_name: "sentence-transformers/all-MiniLM-L6-v2"
+  lambda_weight: 0.3
+  tau_grid: [0.2, 0.3, 0.4, 0.5, 0.6]
+  k_grid: [3, 5, 10]
+  lambda_sensitivity: [0.1, 0.2, 0.3, 0.4]
+  msmarco_min_df: 5
+  msmarco_fp16: true
+
+evaluation:
+  top_k_retrieve: 1000
+  metrics: ["ndcg@10", "recall@10", "recall@100", "mrr"]
+  alpha: 0.05

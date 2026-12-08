@@ -1,0 +1,13 @@
+{
+  "dataset": "scifact",
+  "split": "test",
+  "method": "Dense-HNSW",
+  "num_queries": 300,
+  "ndcg@10": 0.6450816521455776,
+  "recall@10": 0.7833333333333333,
+  "recall@100": 0.925,
+  "mrr": 0.6112957518273432,
+  "mean_latency_ms": 19.764870994646724,
+  "memory_mb": 612.32421875,
+  "setup_time_s": 201.95021520007867
+}

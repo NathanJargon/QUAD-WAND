@@ -1,0 +1,13 @@
+{
+  "dataset": "trec-covid",
+  "split": "test",
+  "method": "BM25",
+  "num_queries": 50,
+  "ndcg@10": 0.5877282692759755,
+  "recall@10": 0.01591404399696748,
+  "recall@100": 0.11164109588211839,
+  "mrr": 0.815,
+  "mean_latency_ms": 4.37327598920092,
+  "memory_mb": 793.1484375,
+  "setup_time_s": 23.480146400048397
+}

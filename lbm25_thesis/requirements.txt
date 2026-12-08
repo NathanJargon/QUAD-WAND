@@ -1,0 +1,13 @@
+numpy>=1.24,<3.0
+scipy>=1.10
+pandas>=2.0
+PyYAML>=6.0
+requests>=2.31
+tqdm>=4.66
+nltk>=3.8
+psutil>=5.9
+pytest>=7.4
+# Install CPU-only PyTorch via: --extra-index-url https://download.pytorch.org/whl/cpu
+torch>=2.1
+sentence-transformers>=2.6
+faiss-cpu>=1.8
